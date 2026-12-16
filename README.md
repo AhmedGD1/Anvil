@@ -1,95 +1,53 @@
 # Anvil
 
-A Godot 4 (C#) editor plugin that generates compile-time safe constants for the names and paths your project already has. Typos become compile errors instead of silent runtime bugs.
+A Godot 4 (C#) editor plugin that generates compile-time safe constants for the names and paths your project already has.
+
+Typos become compile errors instead of silent runtime bugs.
 
 ```csharp
 using Anvil;
 
-GD.Load<AudioStream>(Sfx.Planted);
-AddToGroup(GlobalGroups.Enemies);
-Input.IsActionPressed(InputActions.Interact);
-animationPlayer.Play(Player.Animations.Attack);
-CollisionMask = PhysicsLayers2D.Walls | PhysicsLayers2D.Enemies;
+AddToGroup(GlobalGroups.Enemy);
+Input.IsActionPressed(InputActions.Attack);
+
+CollisionLayer = PhysicsLayers3D.Player;
+CollisionMask = PhysicsLayers3D.Player | PhysicsLayers3D.Enemy;
+
+GD.Load<PackedScene>(UidMap.SampleScene);
 ```
 
-**Requirements:** Godot 4 with C# (developed against 4.7), .NET 8.
+The plugin itself is written in GDScript and reads everything through `ProjectSettings`, `EditorFileSystem` and `ResourceLoader`. It never loads your C# assembly, so generation keeps working while the project is broken and needs no build first.
 
 ## Installation
 
 1. Copy `addons/anvil` into your project's `addons/` folder.
 2. Enable it in **Project → Project Settings → Plugins**.
-3. Anvil generates `AnvilIds.cs`, `AnvilSceneIds.cs` and `anvil_rules.tres` on load. Regenerate any time with **Project → Tools → Generate Anvil IDs**.
+3. Anvil writes `addons/anvil/generated/Anvil.g.cs` and `UidMap.g.cs` after the editor finishes scanning the project. Regenerate any time with **Project → Tools → Generate Anvil IDs**.
 
----
+Generation runs automatically on:
 
-## Folder tracking
+| Trigger | Notes |
+| --- | --- |
+| Editor startup / plugin enabled | Once the editor's filesystem scan finishes |
+| Project settings changed | Any setting, debounced 1 second |
+| Filesystem changed | After the editor rescans, debounced 1 second |
+| Tools menu | Always runs |
 
-Right-click a folder in the FileSystem dock → **Track with Anvil...** to generate a constant for every file in it.
+## Generated files
 
-![Right-click menu](preview_images\folder_track.png)
-![Edit menu](preview_images\folder_track_edit.png)
+| File | Contents |
+| --- | --- |
+| `Anvil.g.cs` | `GlobalGroups`, `InputActions`,  `AudioBuses`, `LayerClasses` |
+| `UidMap.g.cs` | One constant per `.tscn` / `.res` / `.tres` / `.gdshader` resource |
 
-| Field | Description |
-|---|---|
-| Output Name | Generated class name (`Sfx` → `Sfx.Planted`) |
-| Mode | `Id` or `FullPath` (see below) |
-| Extensions | Optional filter, e.g. `png, ogg`. Empty = all files |
-| Recursive | Include subfolders |
-
-Already-tracked folders show **Edit Anvil Tracking...** and **Untrack from Anvil**.
-
-```csharp
-// Folder: res://sfx/  (Output Name: Sfx)
-GD.Load<AudioStream>(Sfx.Planted);
-```
-
-## Generation modes
-
-**`Id`** — constant is the file's base name, plus a `HintString`.
-
-```csharp
-// Sfx.Planted == "planted"
-[Export(PropertyHint.Enum, Sfx.HintString)]
-public string SoundId;
-```
-
-**`FullPath`** — constant is the full `res://` path, ready for `Load()`.
-
-```csharp
-// Sfx.Planted == "res://sfx/others/planted.mp3"
-GD.Load<AudioStream>(Sfx.Planted);
-```
-
-## Recursive scanning
-
-Tick **Recursive** to include subfolders.
-
-```csharp
-// res://sfx/digging.mp3
-// res://sfx/others/planted.mp3   <- included when Recursive is on
-Sfx.Digging;
-Sfx.Planted;
-```
-
-## Extension filter
-
-Only include the listed extensions. `.import` and `.uid` files are always excluded.
-
-```text
-Extensions: png, ogg
-```
-```csharp
-Icons.Sword;     // sword.png   ✔
-Icons.Hit;       // hit.ogg     ✔
-                 // notes.txt   ✘ skipped
-```
+Both live in `addons/anvil/generated/`, which contains a `.gdignore` so Godot doesn't try to import the C# output. Files are written atomically and only when their content changes. Anything in that folder that Anvil no longer generates is deleted, so renaming an output never leaves a stale duplicate class behind.
 
 ## Global groups
 
-Generated automatically from **Project Settings → Globals → Groups**.
+Generated from **Project Settings → Globals → Groups**.
 
 ```csharp
-AddToGroup(GlobalGroups.Enemies);
+AddToGroup(GlobalGroups.Enemy);
 
 [Export(PropertyHint.Enum, GlobalGroups.HintString)]
 public string TargetGroup;
@@ -97,161 +55,170 @@ public string TargetGroup;
 
 ## Input actions
 
-Generated automatically from **Project Settings → Input Map**. Built-in `ui_*` actions are excluded.
+Generated from **Project Settings → Input Map**. Built-in `ui_*` actions are excluded.
 
 ```csharp
-if (Input.IsActionPressed(InputActions.Interact)) { }
+if (Input.IsActionPressed(InputActions.Attack)) { }
+
+// Godot has its own InputName hint, so our HintString const isn't needed here.
+[Export(PropertyHint.InputName)]
+public string inputActionName;
 ```
 
 ## Audio buses
 
-Generated automatically from the current audio bus layout.
+Generated from the current audio bus layout.
 
 ```csharp
 AudioServer.SetBusVolumeDb(AudioServer.GetBusIndex(AudioBuses.Music), -6f);
 ```
 
-## Physics layers
+## Layers
 
-Generated automatically from the *named* layers in **Project Settings → Layer Names → 2D / 3D Physics**. Each is a `uint` bit mask.
+Generated from the *named* layers in **Project Settings → Layer Names**. Each constant is a `uint` bit mask, ready for `CollisionLayer`, `CollisionMask`, `RenderingServer` calls and `[Export(PropertyHint.Layers...)]`.
+
+| Class | Source | Bits |
+| --- | --- | --- |
+| `PhysicsLayers2D` | 2D Physics | 32 |
+| `PhysicsLayers3D` | 3D Physics | 32 |
+| `RenderLayers2D` | 2D Render | 20 |
+| `RenderLayers3D` | 3D Render | 20 |
+| `NavigationLayers2D` | 2D Navigation | 32 |
+| `NavigationLayers3D` | 3D Navigation | 32 |
+| `AvoidanceLayers` | Avoidance | 32 |
 
 ```csharp
 CollisionLayer = PhysicsLayers2D.Player;
-CollisionMask  = PhysicsLayers2D.Walls | PhysicsLayers2D.Enemies;
+CollisionMask = PhysicsLayers2D.Walls | PhysicsLayers2D.Enemies;
 
-CollisionMask  = PhysicsLayers3D.World;
+LightCullMask = RenderLayers3D.World;
+
+agent.NavigationLayers = NavigationLayers3D.Ground;
+
+NavigationServer2D.AgentSetAvoidanceLayers(agentRid, AvoidanceLayers.Agents);
 ```
+
+`AvoidanceLayers` is a single class because Godot has one shared avoidance layer set, not a separate 2D/3D pair. Layer 1 is `1`, layer 32 is `2147483648`.
+
+A class with no named layers is emitted empty rather than omitted, so adding names later never changes the set of generated classes.
+
+## Resource UIDs
+
+`UidMap` gives every resource a constant whose value is its `uid://` string. Moving a file changes neither its name nor its UID, so existing references keep working; renaming it removes the old constant, which turns every stale call site into a compile error.
+
+```csharp
+GD.Load<PackedScene>(UidMap.SampleScene);
+GD.Load<Material>(UidMap.PixelMaterial);
+```
+
+| Property | Behavior |
+| --- | --- |
+| Extensions | `tscn`, `res`, `tres` `gdshader` |
+| Name | PascalCase of the file name (`sample_scene.tscn` → `SampleScene`) |
+| Value | `uid://...` from `ResourceLoader.get_resource_uid` |
+| Source of the file list | `EditorFileSystem`, so `.gdignore` and editor state are respected |
+| Files without a UID | Skipped. |
+
+```csharp
+// res://scenes/sample_scene.tscn  ->  UidMap.SampleScene == "uid://b1j7j3ba3hauk"
+GetTree().ChangeSceneToPacked(GD.Load<PackedScene>(UidMap.SampleScene));
+```
+
+### Name collisions
+
+A constant is always the bare file name, never the folder path. If two files share a name, Anvil does **not** invent a prefix or suffix — it reports the clash and skips the later path:
+
+```shell
+ERROR: Anvil: skipped resource 'res://tests/beta/thing.tscn'
+       (name 'Thing' is already used by 'res://tests/alpha/thing.tscn'); rename one of them.
+```
+
+Rename one of the files and the next generation is clean. Keeping names derived only from the file name is deliberate: a generated constant should never silently point at a different resource.
+
+## Naming rules
+
+Settings names and file names are converted to C# identifiers the same way:
+
+| Input | Output |
+| --- | --- |
+| `no_pixel` | `NoPixel` |
+| `hello-world` | `HelloWorld` |
+| `2fast` | `_2Fast` |
+| `enemy` | `Enemy` |
+
+Characters that can't appear in an identifier are dropped. Two entries that reduce to the same identifier are not merged: the first is kept and the rest are reported and skipped. The same happens for an entry that would collide with its own class name or with `HintString`.
 
 ## HintString
 
-Groups, input actions, audio buses, `Id`-mode folders and scene animation classes all expose a `HintString` for inspector dropdowns.
+`GlobalGroups`, `InputActions`, `AudioBuses` and any class built from strings expose a `HintString` for inspector dropdowns.
 
 ```csharp
 [Export(PropertyHint.Enum, AudioBuses.HintString)]
 public string Bus;
 ```
 
+Names containing a comma are excluded from `HintString` (with a warning) because the hint format is comma separated.
+
 ## `using static`
 
 Drop the class prefix when you use one class a lot.
 
 ```csharp
-using static Anvil.Sfx;
 using static Anvil.GlobalGroups;
+using static Anvil.InputActions;
 
-GD.Load<AudioStream>(Planted);
-AddToGroup(Enemies);
+AddToGroup(Enemy);
+if (Input.IsActionPressed(Attack)) { }
 ```
 
-## Scene tracking
+## Adding a source
 
-Generates a constant for every animation in a scene, so `Play("atack")` typos become compile errors.
+Everything is driven by `src/sources.gd`. `get_outputs()` returns one entry per generated file, and each entry lists class specs:
 
-**Supported nodes:** `AnimationPlayer`, `AnimatedSprite2D`, `AnimatedSprite3D` (only nodes owned by the scene itself, not instanced sub-scenes).
-
-### 1. Track a scene
-
-![Scene-track menu](preview_images\scene_track_edit.png)
-
-Right-click a `.tscn` / `.scn` file → **Track Scene with Anvil...**
-
-| Field | Shown when | Description |
-|---|---|---|
-| Output Name | Root has **no** C# script | Name of the generated class |
-| Flatten | Always | One merged class vs. one class per node (see below) |
-
-Tracked scenes show **Edit Anvil Scene Tracking...** and **Untrack Scene from Anvil**. Tracking is by UID, so moving or renaming the scene keeps working.
-
-### 2. Where do the ids go?
-
-| Scene root | Result | Access |
-|---|---|---|
-| Has a built C# script | Added to that script's class | `Player.Animations.Idle` |
-| No script, or script not built yet | Standalone class `Anvil.<OutputName>` | `Anvil.SampleScene.Animations.Idle` |
-
-### 3. With a root script
-
-Ids are added to your own class, in its namespace. Requirements: the class is `partial` and the project has been built.
-
-```csharp
-namespace Game;
-
-public partial class Player : CharacterBody2D
+```gdscript
 {
-    public override void _Ready()
-    {
-        GetNode<AnimationPlayer>("Anim").Play(Animations.Idle);
-    }
+    "file": "Anvil.g.cs",
+    "namespace": "Anvil",
+    "classes": [
+        _string_class("MyIds", names, "my id"),
+        _bitmask_class("MyLayers", "layer_names/2d_render/", 20, "my layer"),
+    ],
 }
 ```
 
-### 4. Without a root script
+A class spec is `{ "name", "members" }` plus optional `"hint"` (array of names) and `"declaration"` (defaults to `public static class`). A member is either:
 
-Pick an **Output Name** in the dialog (e.g. `SampleScene`).
+| `type` | Emitted as |
+| --- | --- |
+| `"string"` | `public static readonly StringName Name = "value";` |
+| `"uint"` | `public const uint Name = value;` |
 
-```csharp
-using Anvil;
-
-animationPlayer.Play(SampleScene.Animations.Idle);
-```
-
-### 5. Flatten
-
-**On (default)** — all animations of all nodes merged into one `Animations` class.
-
-```csharp
-Player.Animations.Idle;     // from AnimationPlayer
-Player.Animations.Hophop;   // from AnimatedSprite
-```
-
-**Off** — one class per node, named after the node (or its path if names repeat).
-
-```csharp
-Player.AnimationPlayer.Idle;
-Player.AnimatedSprite.Hophop;
-```
+To add a new settings-backed class, write a function that returns a class spec and append it to the right output. No changes to `src/generator.gd` are needed.
 
 ## File structure
 
-```
+```txt
 addons/anvil/
+├── LICENSE
 ├── plugin.cfg
-├── AnvilPlugin.cs
-├── anvil_rules.tres      # generated
-├── generated/            # generated (with .gdignore)
-│   ├── AnvilIds.cs
-│   └── AnvilSceneIds.cs
-├── icons/
-│   └── anvil_icon.svg
-└── src/
-    ├── AnvilContextMenu.cs
-    ├── AnvilFileIO.cs
-    ├── AnvilGenerator.cs
-    ├── AnvilNameScope.cs
-    ├── AnvilNaming.cs
-    ├── AnvilRule.cs
-    ├── AnvilRuleManager.cs
-    ├── AnvilRuleSet.cs
-    ├── AnvilSceneGenerator.cs
-    ├── AnvilSceneReader.cs
-    ├── AnvilSceneRule.cs
-    ├── AnvilScriptResolver.cs
-    ├── AnvilTrackFolderDialog.cs
-    ├── AnvilTrackSceneDialog.cs
-    ├── AnvilValidator.cs
-    ├── ForgeMode.cs
-    └── SceneSources.cs
+├── plugin.gd          # EditorPlugin: signals, debounce, Tools menu
+├── src/
+│   ├── generator.gd   # renders C#, writes atomically, deletes stale output
+│   ├── sources.gd     # one function per generated class
+│   └── naming.gd      # identifier sanitizing and literal escaping
+└── generated/
+    ├── .gdignore
+    ├── Anvil.g.cs
+    └── UidMap.g.cs
 ```
 
 ## Known limitations
 
-- Renaming or moving a tracked **folder** isn't detected. Re-track the new location and remove the stale rule. (Scenes are tracked by UID and survive moves.)
-- Scene ids come from the **root node** only: its C# script, and animation nodes owned by the scene itself.
-- Ids go into a script class only after the project has been built; until then a standalone class is generated.
-- Two scenes sharing a root script: only the first gets ids in the script class.
-- A root-script member named `Animations` (Flatten on) or a node class name clashing with a Godot class falls back to a standalone class or a `Names` suffix, with a warning.
-- Generated files are overwritten every time — don't hand-edit them.
-- Generation runs on plugin load and via the Tools menu, not on every file or settings change.
+- Generated files are overwritten on every run — don't hand-edit them.
+- `UidMap` covers the whole project, including `res://addons/`. Filter paths in `_project_files()` if that's unwanted.
+- Resources without a UID header are skipped. Files saved by the editor always have one; resources written by tools outside the editor may not.
+- A name collision must be fixed by renaming a file. Because the surviving constant is the first path in sort order, adding a file that sorts earlier moves the name — the error names both files when that happens.
+- Layers, groups, input actions and buses come from project settings, so they only regenerate after the editor reports the change (or you run the Tools command).
 
 ## License
 

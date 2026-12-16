@@ -18,8 +18,5 @@ mono_crash.*.json
 
 # Project-specific
 *.uid
-for_test/
-
-# Generated Files via Anvil Plugin
+tests/
 addons/anvil/generated/
-addons/anvil/anvil_rules.tres
