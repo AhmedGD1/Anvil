@@ -15,6 +15,9 @@ static func to_identifier(raw: String) -> String:
 		identifier = "_" + identifier
 	return identifier
 
+static func to_constant_case(identifier: String) -> String:
+	return identifier.to_snake_case().to_upper()
+
 static func escape(value: String) -> String:
 	return value.c_escape()
 
